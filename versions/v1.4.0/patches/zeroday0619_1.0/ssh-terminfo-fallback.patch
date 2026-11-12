@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Euiseo Cha <escha@zeroday0619.dev>
+Date: Thu, 12 Nov 2026 13:40:24 +0900
+Subject: [PATCH] fix(ssh): enable portable TERM forwarding on v1.4.0
+
+Backport the zeroday0619_1.0 SSH default to Ghostty v1.4.0. With
+ssh-env disabled by default, ordinary integrated SSH sessions bypass
+the portable TERM selection. Enable it while leaving ssh-terminfo
+disabled so local sessions retain xterm-ghostty and integrated SSH
+sessions use xterm-256color by default.
+
+Add the default shell feature regression test. Codex ported the
+existing patch and prepared this commit for URI patch generation.
+Human review and live remote SSH validation remain required.
+
+Validation:
+- Passed zig fmt --check with Zig 0.17.1.
+- Passed git diff --check.
+- Passed zig build test -Dtest-filter="setup features"
+  -Demit-macos-app=false with Zig 0.17.1 and the Metal Toolchain.
+- The complete macOS app was not built or run.
+
+diff --git a/src/config/Config.zig b/src/config/Config.zig
+index 19667ab..b426762 100644
+--- a/src/config/Config.zig
++++ b/src/config/Config.zig
+@@ -2962,6 +2962,8 @@ keybind: Keybinds = .{},
+ ///     remote hosts and propagates COLORTERM, TERM_PROGRAM, and TERM_PROGRAM_VERSION.
+ ///     Whether or not these variables will be accepted by the remote host(s) will
+ ///     depend on whether or not the variables are allowed in their sshd_config.
++///     This feature is enabled by default so integrated SSH sessions use
++///     `xterm-256color` without requiring Ghostty's terminfo entry remotely.
+ ///     (Available since: 1.2.0)
+ ///
+ ///   * `ssh-terminfo` - Enable automatic terminfo installation on remote hosts.
+@@ -8894,7 +8896,7 @@ pub const ShellIntegrationFeatures = packed struct {
+     cursor: bool = true,
+     sudo: bool = false,
+     title: bool = true,
+-    @"ssh-env": bool = false,
++    @"ssh-env": bool = true,
+     @"ssh-terminfo": bool = false,
+     path: bool = true,
+ };
+diff --git a/src/termio/shell_integration.zig b/src/termio/shell_integration.zig
+index eacafb1..67cb593 100644
+--- a/src/termio/shell_integration.zig
++++ b/src/termio/shell_integration.zig
+@@ -242,6 +242,15 @@ test "setup features" {
+     defer arena.deinit();
+     const alloc = arena.allocator();
+ 
++    // The default features enable portable SSH TERM forwarding.
++    {
++        var env = EnvMap.init(alloc);
++        defer env.deinit();
++
++        try setupFeatures(&env, .{}, true);
++        try testing.expectEqualStrings("cursor:blink,path,ssh-env,title", env.get("GHOSTTY_SHELL_FEATURES").?);
++    }
++
+     // Test: all features enabled
+     {
+         var env = EnvMap.init(alloc);
